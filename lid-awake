@@ -2,12 +2,15 @@
 # lid-awake: keep a MacBook (and your AI agents) running with the lid closed, safely.
 # https://github.com/vipulgupta2048/macos-lid-awake
 #
-#   lid-awake on | off | toggle | status
+#   lid-awake on [2h]     keep awake (optionally for a while)
+#   lid-awake auto [8h]   keep awake only while AI agents are working
+#   lid-awake off | toggle [2h] | status | agents
 #
 # While on, a small watcher (a launchd job) runs and:
 #   - darkens the screen and keyboard light when the lid closes, restores them when it opens
-#   - asks "keep it on?" when the lid opens (no answer = keep on)
-#   - turns awake mode off below the battery floor (and sleeps if the lid is closed)
+#   - asks "keep it on?" when the lid opens (manual mode; no answer = keep on)
+#   - in auto mode, lets the Mac sleep once no agent has worked for IDLE_GRACE seconds
+#   - turns off at the timer, below the battery floor, or when the Mac gets critically hot
 #   - turns awake mode off if it exits for any reason
 # Awake mode is also turned off at login, so a reboot never leaves it stuck on.
 # Settings: ~/.config/lid-awake/config. Ideas taken from Insomnia (MIT).
@@ -21,17 +24,26 @@ LABEL="com.local.lid-awake.watch"
 PLIST="$STATE_DIR/$LABEL.plist"
 SAVED="$STATE_DIR/brightness.saved"
 ANSWER="$STATE_DIR/dialog.answer"
+STATUS="$STATE_DIR/status"
 LOG="$STATE_DIR/lid-awake.log"
-BRIGHT="$APP_DIR/brightness"
+HELPER="$APP_DIR/lid-helper"
 SELF="$APP_DIR/lid-awake"
 PMSET=/usr/bin/pmset
 GUI="gui/$(id -u)"
 
 # Defaults; override in the config file.
 BATTERY_FLOOR=20      # turn off at or below this % on battery (0 = never)
-ASK_ON_LID_OPEN=1     # ask whether to keep awake mode on when the lid opens
+ASK_ON_LID_OPEN=1     # manual mode: ask whether to keep awake mode on when the lid opens
 ASK_TIMEOUT=60        # seconds before the question gives up (keeps it on)
 DIM_ON_LID_CLOSE=1    # darken screen and keyboard light while the lid is closed
+HEAT_GUARD=1          # warn when the Mac runs hot, turn off when it is critical
+IDLE_GRACE=300        # auto mode: seconds with no agent working before the Mac may sleep
+AGENT_CHECK_SECONDS=20
+AGENT_NET_BYTES=4096  # an agent moving this much network traffic per check is working
+AGENT_CPU_SECONDS=1   # ...or whose tools used this much CPU per check
+# Process names counted as agents or orchestrators. Add your own with AGENTS_EXTRA="name1 name2".
+AGENTS="claude codex cmd commandcode command-code opencode gemini qwen amp aider goose crush droid cursor-agent copilot kiro-cli auggie cline kilo openhands herdr herdr-core conductor claude-squad vibe-kanban"
+AGENTS_EXTRA=""
 POLL_SECONDS=2
 # shellcheck source=/dev/null
 [ -f "$CONFIG" ] && . "$CONFIG"
@@ -46,6 +58,22 @@ lid_closed() { /usr/sbin/ioreg -r -k AppleClamshellState -d 1 | grep -q '"AppleC
 battery_pct() { $PMSET -g batt | grep -Eo '[0-9]+%' | head -1 | tr -d %; }
 on_battery() { $PMSET -g batt | grep -q "'Battery Power'"; }
 watcher_running() { launchctl print "$GUI/$LABEL" 2>/dev/null | grep -q 'state = running'; }
+
+# "2h", "90m", "1h30m", "45" (minutes) -> seconds; empty -> 0; invalid -> fails
+parse_duration() {
+  local s="${1:-}" total=0 n
+  [ -z "$s" ] && { echo 0; return 0; }
+  [[ "$s" =~ ^[0-9]+$ ]] && { echo $((s * 60)); return 0; }
+  [[ "$s" =~ ^([0-9]+h)?([0-9]+m)?$ ]] && [ -n "${BASH_REMATCH[0]}" ] || return 1
+  n="${BASH_REMATCH[1]%h}"; [ -n "$n" ] && total=$((total + n * 3600))
+  n="${BASH_REMATCH[2]%m}"; [ -n "$n" ] && total=$((total + n * 60))
+  [ "$total" -gt 0 ] && echo "$total"
+}
+human() { # seconds -> "1h 05m" / "12m"
+  local s=$1; [ "$s" -lt 60 ] && { echo "<1m"; return; }
+  [ "$s" -ge 3600 ] && printf '%dh %02dm\n' $((s / 3600)) $((s % 3600 / 60)) || printf '%dm\n' $((s / 60))
+}
+
 # Unload the watcher job and wait until its process (and its cleanup) is gone.
 stop_watcher() {
   launchctl bootout "$GUI/$LABEL" >/dev/null 2>&1
@@ -64,29 +92,93 @@ set_sleep() { # 0|1
 }
 
 dim() {
-  [ "$DIM_ON_LID_CLOSE" = 1 ] && [ -x "$BRIGHT" ] || return 0
-  [ -f "$SAVED" ] || "$BRIGHT" get > "$SAVED"
-  "$BRIGHT" set 0 0 || log "dim: could not set brightness"
-  "$BRIGHT" sleep-display || true
+  [ "$DIM_ON_LID_CLOSE" = 1 ] && [ -x "$HELPER" ] || return 0
+  [ -f "$SAVED" ] || "$HELPER" get > "$SAVED"
+  "$HELPER" set 0 0 || log "dim: could not set brightness"
+  "$HELPER" sleep-display || true
   log "lid closed: dimmed (saved $(cat "$SAVED"))"
 }
 
 undim() {
   [ -f "$SAVED" ] || return 0
+  local d k
   read -r d k < "$SAVED" 2>/dev/null || return 0
-  "$BRIGHT" set "$d" "$k" || log "undim: could not restore brightness"
+  "$HELPER" set "$d" "$k" || log "undim: could not restore brightness"
   rm -f "$SAVED"
   /usr/bin/caffeinate -u -t 1 >/dev/null 2>&1 &   # wake the display
   log "brightness restored ($d $k)"
 }
 
-start_watcher() {
+# Which agents are working right now. Prints "<working> <present> <names>".
+# An agent counts as working when, since the last scan, it moved AGENT_NET_BYTES of
+# network traffic (streaming a model reply) or its tools used AGENT_CPU_SECONDS of CPU.
+# The first scan only records a baseline (working = 0).
+agents_scan() {
+  local d="$STATE_DIR/scan"
+  mkdir -p "$d"
+  ps -axo pid=,ppid=,time=,ucomm= > "$d/ps"
+  ps -axo pid=,args= > "$d/args"
+  nettop -P -L 1 -x -J bytes_in,bytes_out 2>/dev/null \
+    | awk -F, 'NR>1 { n = split($1, a, "."); print a[n], $2 + $3 }' > "$d/net"
+  touch "$d/net.prev" "$d/cpu.prev"
+  awk -v names="$AGENTS $AGENTS_EXTRA" -v netmin="$AGENT_NET_BYTES" -v cpumin="$AGENT_CPU_SECONDS" \
+      -v cpuout="$d/cpu.now" '
+    BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) known[a[i]] = 1
+            split("node bun deno python python3 ruby", r, " "); for (i in r) runtime[r[i]] = 1 }
+    function base(p) { sub(/.*\//, "", p); return p }
+    FILENAME ~ /net\.prev$/ { netp[$1] = $2; next }
+    FILENAME ~ /cpu\.prev$/ { cpup[$1] = $2; next }
+    FILENAME ~ /\/net$/     { netn[$1] = $2; next }
+    FILENAME ~ /\/args$/    { pid = $1; sub(/^ *[0-9]+ +/, ""); args[pid] = $0; next }
+    FILENAME ~ /\/ps$/      {
+      pid = $1; ppid[pid] = $2
+      m = split($3, t, ":"); s = 0; for (i = 1; i <= m; i++) s = s * 60 + t[i]; cpu[pid] = s
+      c = $4; for (i = 5; i <= NF; i++) c = c " " $i; ucomm[pid] = c
+    }
+    END {
+      for (pid in ucomm) {
+        name = ""
+        if (ucomm[pid] in known) name = ucomm[pid]
+        else if (ucomm[pid] in runtime) {
+          split(args[pid], w, " "); b = base(w[2])
+          if (b in known) name = b
+          else if (args[pid] ~ /command-code/) name = "cmd"
+          else if (args[pid] ~ /@anthropic-ai\/claude-code/) name = "claude"
+          else if (args[pid] ~ /@openai\/codex/) name = "codex"
+          else if (args[pid] ~ /@google\/gemini-cli/) name = "gemini"
+        }
+        if (name != "") agent[pid] = name
+        printf "%s %s\n", pid, cpu[pid] > cpuout
+      }
+      # CPU used since the last scan by each agent'"'"'s non-agent descendants (its tools)
+      for (pid in ucomm) {
+        if (pid in agent) continue
+        dc = (pid in cpup) ? cpu[pid] - cpup[pid] : 0
+        if (dc <= 0) continue
+        p = ppid[pid]; hops = 0
+        while (p > 1 && hops++ < 50) { if (p in agent) { toolcpu[p] += dc; break } p = ppid[p] }
+      }
+      working = 0; present = 0; list = ""
+      for (pid in agent) {
+        present++
+        dn = (pid in netp && pid in netn) ? netn[pid] - netp[pid] : 0
+        if (dn >= netmin || toolcpu[pid] >= cpumin) {
+          working++
+          if (index(" " list " ", " " agent[pid] " ") == 0) list = list (list == "" ? "" : " ") agent[pid]
+        }
+      }
+      print working, present, list
+    }' "$d/net.prev" "$d/cpu.prev" "$d/net" "$d/args" "$d/ps"
+  mv -f "$d/net" "$d/net.prev"; mv -f "$d/cpu.now" "$d/cpu.prev"
+}
+
+start_watcher() { # mode deadline
   cat > "$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$SELF</string><string>__watch</string></array>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$SELF</string><string>__watch</string><string>$1</string><string>$2</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><false/>
   <key>StandardErrorPath</key><string>$LOG</string>
@@ -101,67 +193,134 @@ EOF
   return 1
 }
 
-cmd_on() {
-  if sleep_disabled && watcher_running; then
-    echo "☕️ Awake mode already ON (battery $(battery_pct)%)"; return 0
-  fi
+status_field() { [ -f "$STATUS" ] && awk -F= -v k="$1" '$1 == k { print $2 }' "$STATUS"; }
+
+cmd_start() { # mode [duration]
+  local mode=$1 secs deadline=0
+  secs=$(parse_duration "${2:-}") || { echo "Can't read duration '${2:-}'. Try 2h, 90m or 1h30m"; exit 2; }
+  [ "$secs" -gt 0 ] && deadline=$(( $(date +%s) + secs ))
   if on_battery && [ "$BATTERY_FLOOR" -gt 0 ] && [ "$(battery_pct)" -le "$BATTERY_FLOOR" ] 2>/dev/null; then
-    echo "Battery at $(battery_pct)%, below the ${BATTERY_FLOOR}% floor: not turning on"; exit 1
+    echo "Battery at $(battery_pct)%, at or below the ${BATTERY_FLOOR}% floor: not turning on"; exit 1
   fi
-  stop_watcher   # a previous watcher's cleanup must not undo this "on"
+  if watcher_running && [ "$(status_field mode)" = "$mode" ] && [ "$deadline" = 0 ]; then
+    echo "☕️ Already ON ($mode)"; return 0
+  fi
+  stop_watcher   # a previous watcher's cleanup must not undo this start
   set_sleep 1 || { echo "Cancelled"; exit 1; }
-  start_watcher
+  start_watcher "$mode" "$deadline"
   sleep 1
   if ! watcher_running; then
     set_sleep 0; log "watcher failed to start"; echo "Couldn't start; normal sleep kept. See $LOG"; exit 1
   fi
-  log "on (battery $(battery_pct)%)"
-  echo "☕️ Awake mode ON: lid close won't sleep (battery $(battery_pct)%)"
+  local extra=""; [ "$deadline" -gt 0 ] && extra=" for $(human "$secs")"
+  log "on: $mode$extra (battery $(battery_pct)%)"
+  if [ "$mode" = auto ]; then
+    echo "🤖 Auto mode ON$extra: awake while agents work (battery $(battery_pct)%)"
+  else
+    echo "☕️ Awake mode ON$extra: lid close won't sleep (battery $(battery_pct)%)"
+  fi
 }
 
 cmd_off() {
   sleep_disabled && { set_sleep 0 || { echo "Cancelled"; exit 1; }; }
   stop_watcher   # watcher restores brightness on exit
   undim
+  rm -f "$STATUS"
   log "off"
   echo "😴 Awake mode OFF: normal sleep restored"
 }
 
 cmd_status() {
-  if sleep_disabled; then
-    watcher_running && echo "☕️ Awake mode ON (battery $(battery_pct)%)" \
-                    || echo "⚠️ Sleep disabled but watcher not running: run 'lid-awake off'"
-  else
-    echo "😴 Awake mode OFF"
+  if ! watcher_running; then
+    sleep_disabled && { echo "⚠️ Sleep disabled but watcher not running: run 'lid-awake off'"; return; }
+    echo "😴 Off"; return
   fi
+  local mode deadline agents awake line left
+  mode=$(status_field mode); deadline=$(status_field deadline); agents=$(status_field agents); awake=$(status_field awake)
+  if [ "$mode" = auto ]; then
+    if [ -n "$agents" ]; then line="🤖 Auto · working: $agents"
+    elif [ "$awake" = 1 ]; then line="🤖 Auto · waiting for agents to finish"
+    else line="🤖 Auto · idle, Mac can sleep"; fi
+  else
+    line="☕️ On"
+  fi
+  if [ "${deadline:-0}" -gt 0 ]; then
+    left=$(( deadline - $(date +%s) )); [ "$left" -lt 0 ] && left=0
+    line="$line · $(human "$left") left"
+  fi
+  echo "$line · 🔋 $(battery_pct)%"
+}
+
+# Ends the session from inside the watcher. Exit trap restores sleep and brightness.
+finish() { # reason
+  log "$1: turning off"
+  notify "$1. Awake mode off, normal sleep restored."
+  undim
+  sleep_disabled && set_sleep 0
+  lid_closed && $PMSET sleepnow >/dev/null 2>&1
+  exit 0
 }
 
 # The watcher. Awake mode lives only as long as this loop does.
 dpid=""
 watch() {
-  local prev now pct
+  local mode=${1:-manual} deadline=${2:-0}
+  local prev now pct heat warned="" scan working present names
+  local last_check=0 last_active awake=1 t
   cleanup() {
     [ -n "$dpid" ] && kill "$dpid" 2>/dev/null
     undim
     sleep_disabled && set_sleep 0
+    rm -f "$STATUS"
     log "watcher stopped"
   }
   trap cleanup EXIT
   trap 'exit 0' TERM INT HUP
-  rm -f "$ANSWER"
-  log "watcher started"
+  rm -f "$ANSWER" "$STATE_DIR/scan/net.prev" "$STATE_DIR/scan/cpu.prev"
+  log "watcher started ($mode)"
+  last_active=$(date +%s)
+  names=""
 
   prev=open; lid_closed && { prev=closed; dim; }
-  while sleep_disabled; do
+  while :; do
+    t=$(date +%s)
+    # someone else turned sleep back on (manual mode only; auto switches it itself)
+    [ "$mode" = manual ] && ! sleep_disabled && { log "sleep re-enabled elsewhere"; exit 0; }
+
+    [ "$deadline" -gt 0 ] && [ "$t" -ge "$deadline" ] && finish "Timer ended"
+
     if [ "$BATTERY_FLOOR" -gt 0 ] && on_battery; then
       pct=$(battery_pct)
-      if [ "${pct:-100}" -le "$BATTERY_FLOOR" ]; then
-        log "battery ${pct}% <= ${BATTERY_FLOOR}%: turning off"
-        notify "Battery at ${pct}%: awake mode off, Mac can sleep."
-        undim; set_sleep 0
-        lid_closed && $PMSET sleepnow >/dev/null 2>&1
-        exit 0
+      [ "${pct:-100}" -le "$BATTERY_FLOOR" ] && finish "Battery at ${pct}%"
+    fi
+
+    if [ $((t - last_check)) -ge "$AGENT_CHECK_SECONDS" ]; then
+      last_check=$t
+      if [ "$HEAT_GUARD" = 1 ] && [ -x "$HELPER" ]; then
+        heat=$("$HELPER" thermal 2>/dev/null)
+        [ "$heat" = critical ] && finish "Mac is critically hot"
+        if [ "$heat" = serious ] && [ -z "$warned" ]; then
+          warned=1; log "running hot"
+          notify "Your Mac is running hot$(lid_closed && echo ' with the lid closed'). Give it some air."
+        fi
+        [ "$heat" = nominal ] && warned=""
       fi
+      if [ "$mode" = auto ]; then
+        read -r working present names <<< "$(agents_scan)"
+        [ "${working:-0}" -gt 0 ] && last_active=$t
+        if [ $((t - last_active)) -lt "$IDLE_GRACE" ]; then
+          if [ "$awake" = 0 ]; then
+            awake=1; set_sleep 1; log "agents working ($names): awake"
+          fi
+        elif [ "$awake" = 1 ]; then
+          awake=0; set_sleep 0; log "agents idle for ${IDLE_GRACE}s: sleep allowed"
+          if lid_closed; then
+            notify "Agents finished. Mac is going to sleep."
+            $PMSET sleepnow >/dev/null 2>&1
+          fi
+        fi
+      fi
+      printf 'mode=%s\ndeadline=%s\nawake=%s\nagents=%s\n' "$mode" "$deadline" "$awake" "${names:-}" > "$STATUS"
     fi
 
     now=open; lid_closed && now=closed
@@ -170,7 +329,7 @@ watch() {
       dim
     elif [ "$prev" = closed ] && [ "$now" = open ]; then
       undim
-      if [ "$ASK_ON_LID_OPEN" = 1 ]; then
+      if [ "$mode" = manual ] && [ "$ASK_ON_LID_OPEN" = 1 ]; then
         rm -f "$ANSWER"
         /usr/bin/osascript -e "display dialog \"Awake mode is on (battery $(battery_pct)%). Keep it on?\" with title \"Lid Awake\" buttons {\"Turn Off\", \"Keep On\"} default button \"Keep On\" giving up after $ASK_TIMEOUT" > "$ANSWER" 2>/dev/null &
         dpid=$!
@@ -189,7 +348,6 @@ watch() {
     fi
     sleep "$POLL_SECONDS"
   done
-  log "sleep re-enabled elsewhere"
 }
 
 # At login: a reboot or crash must not leave sleep disabled.
@@ -201,11 +359,15 @@ login_reset() {
 }
 
 case "${1:-status}" in
-  on) cmd_on ;;
+  on) cmd_start manual "${2:-}" ;;
+  auto) cmd_start auto "${2:-}" ;;
   off) cmd_off ;;
-  toggle) if sleep_disabled; then cmd_off; else cmd_on; fi ;;
+  toggle) if watcher_running; then cmd_off; else cmd_start manual "${2:-}"; fi ;;
+  toggle-auto) if watcher_running && [ "$(status_field mode)" = auto ]; then cmd_off; else cmd_start auto "${2:-}"; fi ;;
   status) cmd_status ;;
-  __watch) watch ;;
+  agents) agents_scan >/dev/null; sleep "${2:-10}"; read -r w p n <<< "$(agents_scan)"
+          echo "$w working of $p agent processes${n:+: $n}" ;;
+  __watch) watch "${2:-manual}" "${3:-0}" ;;
   __login_reset) login_reset ;;
-  *) echo "usage: lid-awake on|off|toggle|status"; exit 2 ;;
+  *) echo "usage: lid-awake on [2h] | auto [8h] | off | toggle [2h] | toggle-auto | status | agents"; exit 2 ;;
 esac

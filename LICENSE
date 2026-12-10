@@ -22,7 +22,7 @@ SOFTWARE.
 
 ---
 
-brightness.swift adapts code from Insomnia (https://github.com/krishhgg/Insomnia):
+lid-helper.swift adapts code from Insomnia (https://github.com/krishhgg/Insomnia):
 
 Copyright (c) 2026 Krish Garg
 Licensed under the MIT License (same terms as above).

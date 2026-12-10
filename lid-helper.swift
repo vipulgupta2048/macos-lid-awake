@@ -1,11 +1,12 @@
-// lid-awake brightness helper: read/set built-in display and keyboard backlight.
+// lid-awake helper: built-in display and keyboard backlight, and thermal state.
 // Uses the same private frameworks as Insomnia (MIT, github.com/krishhgg/Insomnia),
 // checked on macOS 26. Each part fails soft: if an API is missing it prints "-"
 // for reads and leaves that light alone for writes.
 //
-//   brightness get              -> "<display> <keyboard>" (0..1, or "-")
-//   brightness set <d> <k>      -> set either; pass "-" to skip one
-//   brightness sleep-display    -> what `pmset displaysleepnow` does
+//   lid-helper get              -> "<display> <keyboard>" (0..1, or "-")
+//   lid-helper set <d> <k>      -> set either; pass "-" to skip one
+//   lid-helper sleep-display    -> what `pmset displaysleepnow` does
+//   lid-helper thermal          -> nominal | fair | serious | critical
 import CoreGraphics
 import Foundation
 import IOKit
@@ -84,7 +85,15 @@ case "sleep-display":
     guard w != 0 else { exit(1) }
     defer { IOObjectRelease(w) }
     exit(IORegistryEntrySetCFProperty(w, "IORequestIdle" as CFString, kCFBooleanTrue) == KERN_SUCCESS ? 0 : 1)
+case "thermal":
+    switch ProcessInfo.processInfo.thermalState {
+    case .nominal: print("nominal")
+    case .fair: print("fair")
+    case .serious: print("serious")
+    case .critical: print("critical")
+    @unknown default: print("unknown")
+    }
 default:
-    FileHandle.standardError.write("usage: brightness get | set <display|-> <keyboard|-> | sleep-display\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: lid-helper get | set <display|-> <keyboard|-> | sleep-display | thermal\n".data(using: .utf8)!)
     exit(2)
 }

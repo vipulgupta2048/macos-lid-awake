@@ -11,7 +11,7 @@ APP_DIR="$HOME/.local/share/lid-awake"
 SUDOERS=/etc/sudoers.d/lid-awake
 LOGIN_LABEL=com.local.lid-awake.login
 LOGIN_PLIST="$HOME/Library/LaunchAgents/$LOGIN_LABEL.plist"
-RAYCAST="$HOME/.config/raycast/scripts/toggle-lid-sleep.sh"
+RAYCAST_DIR="$HOME/.config/raycast/scripts"
 CONFIG="$HOME/.config/lid-awake/config"
 
 # 0. Copy files into place when run from a git checkout
@@ -19,17 +19,18 @@ SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$APP_DIR"
 if [ "$SRC_DIR" != "$APP_DIR" ]; then
   # copy then rename: never overwrite a script a running watcher is reading
-  for f in lid-awake brightness.swift install.sh uninstall.sh; do
+  for f in lid-awake lid-helper.swift install.sh uninstall.sh; do
     cp "$SRC_DIR/$f" "$APP_DIR/.$f.new" && mv -f "$APP_DIR/.$f.new" "$APP_DIR/$f"
   done
 fi
 cd "$APP_DIR"
 
-# 1. Brightness helper (needs the Xcode Command Line Tools: xcode-select --install)
-if [ ! -x brightness ] || [ brightness.swift -nt brightness ]; then
-  swiftc -O -o brightness brightness.swift
+# 1. Helper for brightness and heat (needs the Xcode Command Line Tools: xcode-select --install)
+if [ ! -x lid-helper ] || [ lid-helper.swift -nt lid-helper ]; then
+  swiftc -O -o lid-helper lid-helper.swift
 fi
-chmod 755 lid-awake brightness
+rm -f brightness brightness.swift   # older versions
+chmod 755 lid-awake lid-helper
 
 # 2. sudoers rule (skipped if already in place)
 if sudo -n -l /usr/bin/pmset -a disablesleep 1 >/dev/null 2>&1 \
@@ -66,29 +67,39 @@ launchctl bootstrap "gui/$(id -u)" "$LOGIN_PLIST"
 echo "login reset job installed"
 
 # 4. Command, config, Raycast
-mkdir -p "$HOME/.local/bin" "$(dirname "$CONFIG")" "$(dirname "$RAYCAST")"
+mkdir -p "$HOME/.local/bin" "$(dirname "$CONFIG")" "$RAYCAST_DIR"
 ln -sf "$APP_DIR/lid-awake" "$HOME/.local/bin/lid-awake"
 [ -f "$CONFIG" ] || cat > "$CONFIG" <<'EOF'
-# lid-awake settings
+# lid-awake settings (see the README for all of them)
 BATTERY_FLOOR=20      # turn off at or below this % on battery (0 = never)
-ASK_ON_LID_OPEN=1     # ask whether to keep awake mode on when the lid opens
+ASK_ON_LID_OPEN=1     # manual mode: ask whether to keep awake mode on when the lid opens
 ASK_TIMEOUT=60        # seconds before the question gives up (keeps it on)
 DIM_ON_LID_CLOSE=1    # darken screen and keyboard light while the lid is closed
+HEAT_GUARD=1          # warn when the Mac runs hot, turn off when it is critical
+IDLE_GRACE=300        # auto mode: seconds with no agent working before the Mac may sleep
+AGENTS_EXTRA=""       # more agent or orchestrator process names, space separated
 EOF
-cat > "$RAYCAST" <<EOF
-#!/bin/bash
 
-# Required parameters:
-# @raycast.schemaVersion 1
-# @raycast.title Toggle Lid Sleep
-# @raycast.mode compact
+# Raycast script commands
+raycast() { # file title icon description mode command [arg-placeholder] [refresh]
+  {
+    echo '#!/bin/bash'
+    echo
+    echo '# @raycast.schemaVersion 1'
+    echo "# @raycast.title $2"
+    echo "# @raycast.mode $5"
+    [ -n "${8:-}" ] && echo "# @raycast.refreshTime $8"
+    echo "# @raycast.icon $3"
+    echo '# @raycast.packageName Lid Awake'
+    echo "# @raycast.description $4"
+    [ -n "${7:-}" ] && echo "# @raycast.argument1 { \"type\": \"text\", \"placeholder\": \"$7\", \"optional\": true }"
+    echo
+    echo "exec \"$APP_DIR/lid-awake\" $6"
+  } > "$RAYCAST_DIR/$1"
+  chmod 755 "$RAYCAST_DIR/$1"
+}
+raycast toggle-lid-sleep.sh "Toggle Lid Sleep" "☕️" "Keep the Mac running with the lid closed, optionally for a while (2h, 90m)." compact 'toggle "${1:-}"' "for how long? (2h)"
+raycast lid-awake-agents.sh "Lid Awake for Agents" "🤖" "Stay awake only while AI agents (Claude Code, Codex, Command Code…) are working." compact 'toggle-auto "${1:-}"' "for at most? (8h)"
+raycast lid-awake-status.sh "Lid Awake Status" "🌙" "Shows whether Lid Awake is on, which agents are working and time left." inline status "" 1m
 
-# Optional parameters:
-# @raycast.icon ☕️
-# @raycast.packageName System
-# @raycast.description Keep the Mac (and Claude) running with the lid closed, or restore normal sleep.
-
-exec "$APP_DIR/lid-awake" toggle
-EOF
-chmod 755 "$RAYCAST"
-echo "done: run 'lid-awake on' or use Raycast 'Toggle Lid Sleep'"
+echo "done: run 'lid-awake on' or 'lid-awake auto', or use Raycast (add $RAYCAST_DIR as a script directory once)"

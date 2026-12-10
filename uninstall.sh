@@ -8,7 +8,7 @@ APP_DIR="$HOME/.local/share/lid-awake"
 launchctl bootout "gui/$(id -u)/com.local.lid-awake.login" >/dev/null 2>&1
 rm -f "$HOME/Library/LaunchAgents/com.local.lid-awake.login.plist" \
       "$HOME/.local/bin/lid-awake" \
-      "$HOME/.config/raycast/scripts/toggle-lid-sleep.sh"
+      "$HOME/.config/raycast/scripts/"{toggle-lid-sleep,lid-awake-agents,lid-awake-status}.sh
 if [ -e /etc/sudoers.d/lid-awake ]; then
   /usr/bin/osascript -e 'do shell script "/bin/rm -f /etc/sudoers.d/lid-awake" with administrator privileges' >/dev/null \
     && echo "sudoers rule removed" || echo "sudoers rule NOT removed (cancelled)"
