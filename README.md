@@ -18,6 +18,8 @@ Plain Bash and Swift you can read in ten minutes.
 
 </div>
 
+<p align="center"><img src="assets/summary.png" alt="Lid Awake features at a glance: agent-aware mode, 20% battery cutoff, timers, Raycast toggle, heat guard, screen goes dark when closed, scoped sudo, sleep always comes back" width="100%"></p>
+
 ---
 
 ## Why
