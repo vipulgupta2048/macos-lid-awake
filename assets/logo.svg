@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="macos-lid-awake logo: a closed laptop glowing at the lid under a crescent moon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232a52"/>
+      <stop offset="1" stop-color="#0c0f22"/>
+    </linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e3e7f5"/>
+      <stop offset="1" stop-color="#b9c0dc"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a3abcc"/>
+      <stop offset="1" stop-color="#7a83a8"/>
+    </linearGradient>
+    <linearGradient id="seam" x1="0" x2="1">
+      <stop offset="0" stop-color="#ffb347" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#ffd38a"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo" cx=".5" cy=".5" r=".5">
+      <stop offset="0" stop-color="#ffb347" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#ffb347" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="crescent">
+      <rect width="256" height="256" fill="#fff"/>
+      <circle cx="194" cy="62" r="26" fill="#000"/>
+    </mask>
+  </defs>
+
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+
+  <!-- stars -->
+  <g fill="#ffffff">
+    <circle cx="52" cy="58" r="2.2" opacity=".8"/>
+    <circle cx="88" cy="38" r="1.5" opacity=".55"/>
+    <circle cx="124" cy="64" r="1.8" opacity=".7"/>
+    <circle cx="40" cy="104" r="1.4" opacity=".5"/>
+    <circle cx="222" cy="122" r="1.6" opacity=".55"/>
+  </g>
+
+  <!-- moon -->
+  <circle cx="178" cy="74" r="30" fill="#ffe3a8" mask="url(#crescent)"/>
+
+  <!-- agent still working: terminal prompt -->
+  <g stroke="#ffd38a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <polyline points="92,104 110,120 92,136"/>
+    <line x1="122" y1="136" x2="152" y2="136"/>
+  </g>
+
+  <!-- glow from the lid seam -->
+  <ellipse cx="128" cy="180" rx="104" ry="30" fill="url(#halo)"/>
+
+  <!-- closed laptop -->
+  <rect x="50" y="162" width="156" height="15" rx="6" fill="url(#lid)"/>
+  <rect x="40" y="181" width="176" height="18" rx="7" fill="url(#base)"/>
+  <rect x="58" y="176.5" width="140" height="5" rx="2.5" fill="url(#seam)"/>
+  <rect x="112" y="193" width="32" height="3" rx="1.5" fill="#5f6890" opacity=".7"/>
+</svg>

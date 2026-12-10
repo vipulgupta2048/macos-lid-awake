@@ -1,0 +1,211 @@
+#!/bin/bash
+# lid-awake: keep a MacBook (and your AI agents) running with the lid closed, safely.
+# https://github.com/vipulgupta2048/macos-lid-awake
+#
+#   lid-awake on | off | toggle | status
+#
+# While on, a small watcher (a launchd job) runs and:
+#   - darkens the screen and keyboard light when the lid closes, restores them when it opens
+#   - asks "keep it on?" when the lid opens (no answer = keep on)
+#   - turns awake mode off below the battery floor (and sleeps if the lid is closed)
+#   - turns awake mode off if it exits for any reason
+# Awake mode is also turned off at login, so a reboot never leaves it stuck on.
+# Settings: ~/.config/lid-awake/config. Ideas taken from Insomnia (MIT).
+
+set -u
+
+APP_DIR="$HOME/.local/share/lid-awake"
+STATE_DIR="$HOME/.local/state/lid-awake"
+CONFIG="$HOME/.config/lid-awake/config"
+LABEL="com.local.lid-awake.watch"
+PLIST="$STATE_DIR/$LABEL.plist"
+SAVED="$STATE_DIR/brightness.saved"
+ANSWER="$STATE_DIR/dialog.answer"
+LOG="$STATE_DIR/lid-awake.log"
+BRIGHT="$APP_DIR/brightness"
+SELF="$APP_DIR/lid-awake"
+PMSET=/usr/bin/pmset
+GUI="gui/$(id -u)"
+
+# Defaults; override in the config file.
+BATTERY_FLOOR=20      # turn off at or below this % on battery (0 = never)
+ASK_ON_LID_OPEN=1     # ask whether to keep awake mode on when the lid opens
+ASK_TIMEOUT=60        # seconds before the question gives up (keeps it on)
+DIM_ON_LID_CLOSE=1    # darken screen and keyboard light while the lid is closed
+POLL_SECONDS=2
+# shellcheck source=/dev/null
+[ -f "$CONFIG" ] && . "$CONFIG"
+
+mkdir -p "$STATE_DIR"
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+notify() { /usr/bin/osascript -e "display notification \"$1\" with title \"Lid Awake\"" >/dev/null 2>&1 || true; }
+
+sleep_disabled() { [ "$($PMSET -g | awk '/SleepDisabled/ {print $2}')" = 1 ]; }
+lid_closed() { /usr/sbin/ioreg -r -k AppleClamshellState -d 1 | grep -q '"AppleClamshellState" = Yes'; }
+battery_pct() { $PMSET -g batt | grep -Eo '[0-9]+%' | head -1 | tr -d %; }
+on_battery() { $PMSET -g batt | grep -q "'Battery Power'"; }
+watcher_running() { launchctl print "$GUI/$LABEL" 2>/dev/null | grep -q 'state = running'; }
+# Unload the watcher job and wait until its process (and its cleanup) is gone.
+stop_watcher() {
+  launchctl bootout "$GUI/$LABEL" >/dev/null 2>&1
+  local i
+  for i in $(seq 1 20); do
+    pgrep -f "$SELF __watch" >/dev/null || launchctl print "$GUI/$LABEL" >/dev/null 2>&1 || return 0
+    sleep 0.25
+  done
+}
+
+# Switches sleep with the sudoers rule; falls back to the admin prompt if it is missing.
+set_sleep() { # 0|1
+  sudo -n $PMSET -a disablesleep "$1" >/dev/null 2>&1 && return 0
+  log "sudoers rule missing, asking for admin password"
+  /usr/bin/osascript -e "do shell script \"$PMSET -a disablesleep $1\" with administrator privileges" >/dev/null 2>&1
+}
+
+dim() {
+  [ "$DIM_ON_LID_CLOSE" = 1 ] && [ -x "$BRIGHT" ] || return 0
+  [ -f "$SAVED" ] || "$BRIGHT" get > "$SAVED"
+  "$BRIGHT" set 0 0 || log "dim: could not set brightness"
+  "$BRIGHT" sleep-display || true
+  log "lid closed: dimmed (saved $(cat "$SAVED"))"
+}
+
+undim() {
+  [ -f "$SAVED" ] || return 0
+  read -r d k < "$SAVED" 2>/dev/null || return 0
+  "$BRIGHT" set "$d" "$k" || log "undim: could not restore brightness"
+  rm -f "$SAVED"
+  /usr/bin/caffeinate -u -t 1 >/dev/null 2>&1 &   # wake the display
+  log "brightness restored ($d $k)"
+}
+
+start_watcher() {
+  cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>$LABEL</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>$SELF</string><string>__watch</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><false/>
+  <key>StandardErrorPath</key><string>$LOG</string>
+</dict></plist>
+EOF
+  stop_watcher
+  local i
+  for i in 1 2 3; do
+    launchctl bootstrap "$GUI" "$PLIST" 2>/dev/null && return 0
+    sleep 1
+  done
+  return 1
+}
+
+cmd_on() {
+  if sleep_disabled && watcher_running; then
+    echo "☕️ Awake mode already ON (battery $(battery_pct)%)"; return 0
+  fi
+  if on_battery && [ "$BATTERY_FLOOR" -gt 0 ] && [ "$(battery_pct)" -le "$BATTERY_FLOOR" ] 2>/dev/null; then
+    echo "Battery at $(battery_pct)%, below the ${BATTERY_FLOOR}% floor: not turning on"; exit 1
+  fi
+  stop_watcher   # a previous watcher's cleanup must not undo this "on"
+  set_sleep 1 || { echo "Cancelled"; exit 1; }
+  start_watcher
+  sleep 1
+  if ! watcher_running; then
+    set_sleep 0; log "watcher failed to start"; echo "Couldn't start; normal sleep kept. See $LOG"; exit 1
+  fi
+  log "on (battery $(battery_pct)%)"
+  echo "☕️ Awake mode ON: lid close won't sleep (battery $(battery_pct)%)"
+}
+
+cmd_off() {
+  sleep_disabled && { set_sleep 0 || { echo "Cancelled"; exit 1; }; }
+  stop_watcher   # watcher restores brightness on exit
+  undim
+  log "off"
+  echo "😴 Awake mode OFF: normal sleep restored"
+}
+
+cmd_status() {
+  if sleep_disabled; then
+    watcher_running && echo "☕️ Awake mode ON (battery $(battery_pct)%)" \
+                    || echo "⚠️ Sleep disabled but watcher not running: run 'lid-awake off'"
+  else
+    echo "😴 Awake mode OFF"
+  fi
+}
+
+# The watcher. Awake mode lives only as long as this loop does.
+dpid=""
+watch() {
+  local prev now pct
+  cleanup() {
+    [ -n "$dpid" ] && kill "$dpid" 2>/dev/null
+    undim
+    sleep_disabled && set_sleep 0
+    log "watcher stopped"
+  }
+  trap cleanup EXIT
+  trap 'exit 0' TERM INT HUP
+  rm -f "$ANSWER"
+  log "watcher started"
+
+  prev=open; lid_closed && { prev=closed; dim; }
+  while sleep_disabled; do
+    if [ "$BATTERY_FLOOR" -gt 0 ] && on_battery; then
+      pct=$(battery_pct)
+      if [ "${pct:-100}" -le "$BATTERY_FLOOR" ]; then
+        log "battery ${pct}% <= ${BATTERY_FLOOR}%: turning off"
+        notify "Battery at ${pct}%: awake mode off, Mac can sleep."
+        undim; set_sleep 0
+        lid_closed && $PMSET sleepnow >/dev/null 2>&1
+        exit 0
+      fi
+    fi
+
+    now=open; lid_closed && now=closed
+    if [ "$prev" = open ] && [ "$now" = closed ]; then
+      [ -n "$dpid" ] && { kill "$dpid" 2>/dev/null; dpid=""; rm -f "$ANSWER"; }
+      dim
+    elif [ "$prev" = closed ] && [ "$now" = open ]; then
+      undim
+      if [ "$ASK_ON_LID_OPEN" = 1 ]; then
+        rm -f "$ANSWER"
+        /usr/bin/osascript -e "display dialog \"Awake mode is on (battery $(battery_pct)%). Keep it on?\" with title \"Lid Awake\" buttons {\"Turn Off\", \"Keep On\"} default button \"Keep On\" giving up after $ASK_TIMEOUT" > "$ANSWER" 2>/dev/null &
+        dpid=$!
+      fi
+    fi
+    prev=$now
+
+    if [ -n "$dpid" ] && ! kill -0 "$dpid" 2>/dev/null; then
+      dpid=""
+      if grep -q 'button returned:Turn Off' "$ANSWER" 2>/dev/null; then
+        log "turned off from lid-open dialog"
+        set_sleep 0
+        notify "Awake mode off: normal sleep restored."
+        exit 0
+      fi
+    fi
+    sleep "$POLL_SECONDS"
+  done
+  log "sleep re-enabled elsewhere"
+}
+
+# At login: a reboot or crash must not leave sleep disabled.
+login_reset() {
+  if sleep_disabled && ! watcher_running; then
+    set_sleep 0 && log "login: sleep was disabled with no watcher, re-enabled"
+  fi
+  undim
+}
+
+case "${1:-status}" in
+  on) cmd_on ;;
+  off) cmd_off ;;
+  toggle) if sleep_disabled; then cmd_off; else cmd_on; fi ;;
+  status) cmd_status ;;
+  __watch) watch ;;
+  __login_reset) login_reset ;;
+  *) echo "usage: lid-awake on|off|toggle|status"; exit 2 ;;
+esac
