@@ -68,13 +68,9 @@ export default function LidAwakeWidget() {
           onAction={() => act(["auto"], "🤖 Awake while agents work")}
         />
       )}
-      <ActionPanel.Submenu title="Keep Awake for…" icon={Icon.MugSteam}>
-        <Action title="30 Minutes" onAction={() => act(["on", "30m"], "☕️ Awake for 30 minutes")} />
-        <Action title="1 Hour" onAction={() => act(["on", "1h"], "☕️ Awake for 1 hour")} />
-        <Action title="2 Hours" onAction={() => act(["on", "2h"], "☕️ Awake for 2 hours")} />
-        <Action title="4 Hours" onAction={() => act(["on", "4h"], "☕️ Awake for 4 hours")} />
-        <Action title="Until I Turn It Off" onAction={() => act(["on"], "☕️ Awake until you turn it off")} />
-      </ActionPanel.Submenu>
+      {!(status?.on && status.mode === "manual") && (
+        <Action title="Keep Awake" icon={Icon.MugSteam} onAction={() => act(["on"], "☕️ Awake until you turn it off")} />
+      )}
       <Action title="Open Settings" icon={Icon.Gear} onAction={() => open(CONFIG)} />
       <Action title="Open Log" icon={Icon.Document} onAction={() => open(LOG)} />
     </ActionPanel>

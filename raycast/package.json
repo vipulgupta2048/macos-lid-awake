@@ -2,7 +2,7 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "lid-awake",
   "title": "Lid Awake",
-  "description": "Keep your MacBook awake with the lid closed while AI agents work, then let it sleep when they finish. Includes a widget and a menu bar.",
+  "description": "Keep your MacBook awake with the lid closed while AI agents work, then let it sleep when they finish. Includes a root-search widget.",
   "icon": "icon.png",
   "author": "vipulgupta2048",
   "categories": [
@@ -19,30 +19,14 @@
       "title": "Keep Awake for Agents",
       "subtitle": "Lid Awake",
       "description": "Stay awake with the lid closed only while AI agents (Claude Code, Codex, Command Code…) are working.",
-      "mode": "no-view",
-      "arguments": [
-        {
-          "name": "duration",
-          "placeholder": "max e.g. 8h",
-          "type": "text",
-          "required": false
-        }
-      ]
+      "mode": "no-view"
     },
     {
       "name": "on",
       "title": "Keep Awake",
       "subtitle": "Lid Awake",
-      "description": "Keep the Mac awake with the lid closed, optionally for a while.",
-      "mode": "no-view",
-      "arguments": [
-        {
-          "name": "duration",
-          "placeholder": "for e.g. 2h",
-          "type": "text",
-          "required": false
-        }
-      ]
+      "description": "Keep the Mac awake with the lid closed until you turn it off.",
+      "mode": "no-view"
     },
     {
       "name": "off",
@@ -50,14 +34,6 @@
       "subtitle": "Lid Awake",
       "description": "Turn Lid Awake off and restore normal sleep.",
       "mode": "no-view"
-    },
-    {
-      "name": "menu-bar",
-      "title": "Lid Awake Menu Bar",
-      "subtitle": "Lid Awake",
-      "description": "Shows Lid Awake in the menu bar: status, working agents, time left, and quick actions.",
-      "mode": "menu-bar",
-      "interval": "1m"
     }
   ],
   "preferences": [

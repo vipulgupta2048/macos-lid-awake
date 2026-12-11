@@ -1,7 +1,5 @@
 import {
   getPreferenceValues,
-  launchCommand,
-  LaunchType,
   open,
   showHUD,
   showToast,
@@ -67,23 +65,14 @@ export async function showNotInstalled() {
   });
 }
 
-/** Runs a lid-awake command, shows its last line as a HUD and refreshes the menu bar. */
+/** Runs a lid-awake command and shows its last line as a HUD. */
 export async function runCommand(args: string[]) {
   if (!isInstalled()) return showNotInstalled();
   try {
     const out = await run(args.filter(Boolean));
-    await refreshMenuBar();
     await showHUD(out.split("\n").pop() ?? "Done");
   } catch (error) {
     await showToast({ style: Toast.Style.Failure, title: "Lid Awake", message: (error as Error).message });
-  }
-}
-
-export async function refreshMenuBar() {
-  try {
-    await launchCommand({ name: "menu-bar", type: LaunchType.Background });
-  } catch {
-    // menu bar command not enabled: nothing to refresh
   }
 }
 
