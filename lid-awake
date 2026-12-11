@@ -231,17 +231,20 @@ cmd_off() {
 }
 
 cmd_status_json() {
-  local on=false stuck=false mode="" deadline=0 awake=0 agents="" left=0 batt
+  local on=false stuck=false mode="" deadline=0 started=0 awake=0 agents="" present=0 left=0 batt ac heat
   batt=$(battery_pct); on_battery && ac=false || ac=true
+  heat=$([ -x "$HELPER" ] && "$HELPER" thermal 2>/dev/null || echo unknown)
   if watcher_running; then
     on=true
-    mode=$(status_field mode); deadline=$(status_field deadline); agents=$(status_field agents); awake=$(status_field awake)
+    mode=$(status_field mode); deadline=$(status_field deadline); started=$(status_field started)
+    agents=$(status_field agents); present=$(status_field present); awake=$(status_field awake)
     [ "${deadline:-0}" -gt 0 ] && { left=$(( deadline - $(date +%s) )); [ "$left" -lt 0 ] && left=0; }
   elif sleep_disabled; then
     stuck=true
   fi
-  printf '{"on":%s,"stuck":%s,"mode":"%s","awake":%s,"agents":"%s","deadline":%s,"secondsLeft":%s,"battery":%s,"charging":%s,"floor":%s}\n' \
-    "$on" "$stuck" "${mode:-}" "$([ "${awake:-0}" = 1 ] && echo true || echo false)" "${agents:-}" "${deadline:-0}" "$left" "${batt:-100}" "$ac" "$BATTERY_FLOOR"
+  printf '{"on":%s,"stuck":%s,"mode":"%s","awake":%s,"agents":"%s","agentsPresent":%s,"started":%s,"deadline":%s,"secondsLeft":%s,"battery":%s,"charging":%s,"floor":%s,"thermal":"%s","lidClosed":%s}\n' \
+    "$on" "$stuck" "${mode:-}" "$([ "${awake:-0}" = 1 ] && echo true || echo false)" "${agents:-}" "${present:-0}" \
+    "${started:-0}" "${deadline:-0}" "$left" "${batt:-100}" "$ac" "$BATTERY_FLOOR" "${heat:-unknown}" "$(lid_closed && echo true || echo false)"
 }
 
 cmd_status() {
@@ -281,7 +284,8 @@ dpid=""
 watch() {
   local mode=${1:-manual} deadline=${2:-0}
   local prev now pct heat warned="" scan working present names
-  local last_check=0 last_active awake=1 t
+  local last_check=0 last_active awake=1 t started
+  started=$(date +%s)
   cleanup() {
     [ -n "$dpid" ] && kill "$dpid" 2>/dev/null
     undim
@@ -335,7 +339,7 @@ watch() {
           fi
         fi
       fi
-      printf 'mode=%s\ndeadline=%s\nawake=%s\nagents=%s\n' "$mode" "$deadline" "$awake" "${names:-}" > "$STATUS"
+      printf 'mode=%s\ndeadline=%s\nstarted=%s\nawake=%s\nagents=%s\npresent=%s\n' "$mode" "$deadline" "$started" "$awake" "${names:-}" "${present:-0}" > "$STATUS"
     fi
 
     now=open; lid_closed && now=closed

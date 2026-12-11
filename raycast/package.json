@@ -2,12 +2,17 @@
   "$schema": "https://www.raycast.com/schemas/extension.json",
   "name": "lid-awake",
   "title": "Lid Awake",
-  "description": "Keep your MacBook awake with the lid closed while AI agents work, then let it sleep when they finish.",
+  "description": "Keep your MacBook awake with the lid closed while AI agents work, then let it sleep when they finish. Includes a widget and a menu bar.",
   "icon": "icon.png",
   "author": "vipulgupta2048",
-  "categories": ["System", "Developer Tools"],
+  "categories": [
+    "System",
+    "Developer Tools"
+  ],
   "license": "MIT",
-  "platforms": ["macOS"],
+  "platforms": [
+    "macOS"
+  ],
   "commands": [
     {
       "name": "agents",
@@ -15,7 +20,14 @@
       "subtitle": "Lid Awake",
       "description": "Stay awake with the lid closed only while AI agents (Claude Code, Codex, Command Code…) are working.",
       "mode": "no-view",
-      "arguments": [{ "name": "duration", "placeholder": "max e.g. 8h", "type": "text", "required": false }]
+      "arguments": [
+        {
+          "name": "duration",
+          "placeholder": "max e.g. 8h",
+          "type": "text",
+          "required": false
+        }
+      ]
     },
     {
       "name": "on",
@@ -23,7 +35,14 @@
       "subtitle": "Lid Awake",
       "description": "Keep the Mac awake with the lid closed, optionally for a while.",
       "mode": "no-view",
-      "arguments": [{ "name": "duration", "placeholder": "for e.g. 2h", "type": "text", "required": false }]
+      "arguments": [
+        {
+          "name": "duration",
+          "placeholder": "for e.g. 2h",
+          "type": "text",
+          "required": false
+        }
+      ]
     },
     {
       "name": "off",
@@ -63,5 +82,13 @@
     "build": "ray build",
     "dev": "ray develop",
     "lint": "ray lint"
-  }
+  },
+  "widgets": [
+    {
+      "name": "lid-awake",
+      "title": "Lid Awake",
+      "description": "Whether your Mac stays awake with the lid closed, which agents are working, time left, battery and heat, with one-click modes.",
+      "interval": "1m"
+    }
+  ]
 }

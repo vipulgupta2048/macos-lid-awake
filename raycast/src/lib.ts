@@ -19,11 +19,15 @@ export type Status = {
   mode: "" | "manual" | "auto";
   awake: boolean;
   agents: string;
+  agentsPresent: number;
+  started: number;
   deadline: number;
   secondsLeft: number;
   battery: number;
   charging: boolean;
   floor: number;
+  thermal: "nominal" | "fair" | "serious" | "critical" | "unknown";
+  lidClosed: boolean;
 };
 
 export function cliPath(): string {

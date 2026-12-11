@@ -45,7 +45,7 @@ based on whether your agents are actually working.
 | 🔋 **Battery cutoff** | At 20% on battery it turns itself off and tells you, and the Mac sleeps if the lid is closed. |
 | 🌡️ **Heat guard** | Warns when the Mac runs hot, turns off when it gets critical. |
 | 🛟 **Can't get stuck on** | Sleep comes back if the watcher stops for any reason, and a login job restores it after a reboot. |
-| ⚡ **Raycast** | An extension with commands and a menu bar showing which agents are working. |
+| ⚡ **Raycast** | Commands, a menu bar and a root-search widget showing which agents are working. |
 
 ## Quick start
 
@@ -95,6 +95,7 @@ Missing one? Add its process name to `AGENTS_EXTRA` in the config.
 | **Keep Awake** | Awake no matter what. Optional argument: a timer, e.g. `2h`. |
 | **Allow Sleep** | Turns it off. |
 | **Lid Awake Menu Bar** | Status in the menu bar (working agents, time left, battery) with one-click actions. Run it once to pin it. |
+| **Lid Awake widget** | A card in Raycast's root search: mode, agents working, time left, battery and heat, live every 5 s, with actions to switch modes. Add it with **Manage Widgets**. |
 
 The extension calls the `lid-awake` command, so install that first. Its source is in [`raycast/`](raycast).
 
