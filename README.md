@@ -13,7 +13,7 @@ Plain Bash and Swift you can read in ten minutes.
 [![macOS](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)](#requirements)
 [![Apple silicon](https://img.shields.io/badge/Apple%20silicon-arm64-555555)](#requirements)
 [![Shell](https://img.shields.io/badge/made%20with-bash%20%2B%20swift-4EAA25?logo=gnubash&logoColor=white)](lid-awake)
-[![Raycast](https://img.shields.io/badge/Raycast-script%20commands-FF6363?logo=raycast&logoColor=white)](#raycast)
+[![Raycast](https://img.shields.io/badge/Raycast-extension-FF6363?logo=raycast&logoColor=white)](#raycast)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 </div>
@@ -45,7 +45,7 @@ based on whether your agents are actually working.
 | 🔋 **Battery cutoff** | At 20% on battery it turns itself off and tells you, and the Mac sleeps if the lid is closed. |
 | 🌡️ **Heat guard** | Warns when the Mac runs hot, turns off when it gets critical. |
 | 🛟 **Can't get stuck on** | Sleep comes back if the watcher stops for any reason, and a login job restores it after a reboot. |
-| ⚡ **Raycast** | Toggle, agent mode and a live status line in root search. |
+| ⚡ **Raycast** | An extension with commands and a menu bar showing which agents are working. |
 
 ## Quick start
 
@@ -87,16 +87,16 @@ Missing one? Add its process name to `AGENTS_EXTRA` in the config.
 
 ### Raycast
 
-`install.sh` writes three script commands to `~/.config/raycast/scripts/`:
+`install.sh` also installs a **Lid Awake** Raycast extension (when Raycast and npm are present):
 
 | Command | What it does |
 |---|---|
-| **Lid Awake for Agents** 🤖 | Turns agent-aware mode on or off. Optional argument: a cap, e.g. `8h`. |
-| **Toggle Lid Sleep** ☕️ | Turns awake mode on or off. Optional argument: a timer, e.g. `2h`. |
-| **Lid Awake Status** 🌙 | Live status in root search, refreshed every minute. |
+| **Keep Awake for Agents** | Agent-aware mode. Optional argument: a cap, e.g. `8h`. |
+| **Keep Awake** | Awake no matter what. Optional argument: a timer, e.g. `2h`. |
+| **Allow Sleep** | Turns it off. |
+| **Lid Awake Menu Bar** | Status in the menu bar (working agents, time left, battery) with one-click actions. Run it once to pin it. |
 
-Add that folder once: **Raycast Settings → Extensions → + → Add Script Directory**, then press
-<kbd>⌘</kbd><kbd>⇧</kbd><kbd>G</kbd> and paste `~/.config/raycast/scripts`.
+The extension calls the `lid-awake` command, so install that first. Its source is in [`raycast/`](raycast).
 
 ## Configuration
 
@@ -149,7 +149,7 @@ before calling it and leaves a light alone if the API has changed.
 | `~/.local/bin/lid-awake` | Symlink to the command. |
 | `~/Library/LaunchAgents/com.local.lid-awake.login.plist` | Turns sleep back on at login if a reboot left it off. |
 | `~/.config/lid-awake/config` | Your settings. |
-| `~/.config/raycast/scripts/*.sh` | The three Raycast commands. |
+| `~/.config/raycast/extensions/lid-awake` | The Raycast extension (built from `raycast/`). |
 
 Logs go to `~/.local/state/lid-awake/lid-awake.log`.
 
@@ -178,7 +178,7 @@ Logs go to `~/.local/state/lid-awake/lid-awake.log`.
 ~/.local/share/lid-awake/uninstall.sh
 ```
 
-This removes the sudoers rule (one password prompt), the login job, the command and the Raycast commands.
+This removes the sudoers rule (one password prompt), the login job, the command and the Raycast extension.
 Your config and the files in `~/.local/share/lid-awake` stay; delete them if you like.
 
 ## Requirements

@@ -66,8 +66,8 @@ launchctl bootout "gui/$(id -u)/$LOGIN_LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap "gui/$(id -u)" "$LOGIN_PLIST"
 echo "login reset job installed"
 
-# 4. Command, config, Raycast
-mkdir -p "$HOME/.local/bin" "$(dirname "$CONFIG")" "$RAYCAST_DIR"
+# 4. Command and config
+mkdir -p "$HOME/.local/bin" "$(dirname "$CONFIG")"
 ln -sf "$APP_DIR/lid-awake" "$HOME/.local/bin/lid-awake"
 [ -f "$CONFIG" ] || cat > "$CONFIG" <<'EOF'
 # lid-awake settings (see the README for all of them)
@@ -80,26 +80,30 @@ IDLE_GRACE=300        # auto mode: seconds with no agent working before the Mac 
 AGENTS_EXTRA=""       # more agent or orchestrator process names, space separated
 EOF
 
-# Raycast script commands
-raycast() { # file title icon description mode command [arg-placeholder] [refresh]
-  {
-    echo '#!/bin/bash'
-    echo
-    echo '# @raycast.schemaVersion 1'
-    echo "# @raycast.title $2"
-    echo "# @raycast.mode $5"
-    [ -n "${8:-}" ] && echo "# @raycast.refreshTime $8"
-    echo "# @raycast.icon $3"
-    echo '# @raycast.packageName Lid Awake'
-    echo "# @raycast.description $4"
-    [ -n "${7:-}" ] && echo "# @raycast.argument1 { \"type\": \"text\", \"placeholder\": \"$7\", \"optional\": true }"
-    echo
-    echo "exec \"$APP_DIR/lid-awake\" $6"
-  } > "$RAYCAST_DIR/$1"
-  chmod 755 "$RAYCAST_DIR/$1"
-}
-raycast toggle-lid-sleep.sh "Toggle Lid Sleep" "☕️" "Keep the Mac running with the lid closed, optionally for a while (2h, 90m)." compact 'toggle "${1:-}"' "for how long? (2h)"
-raycast lid-awake-agents.sh "Lid Awake for Agents" "🤖" "Stay awake only while AI agents (Claude Code, Codex, Command Code…) are working." compact 'toggle-auto "${1:-}"' "for at most? (8h)"
-raycast lid-awake-status.sh "Lid Awake Status" "🌙" "Shows whether Lid Awake is on, which agents are working and time left." inline status "" 1m
+# 5. Raycast extension (commands + menu bar), if Raycast and npm are here
+rm -f "$RAYCAST_DIR/"{toggle-lid-sleep,lid-awake-agents,lid-awake-status}.sh   # older script commands
+if [ -d "$SRC_DIR/raycast" ] && [ -d /Applications/Raycast.app ] && command -v npm >/dev/null; then
+  if [ "$SRC_DIR" != "$APP_DIR" ]; then
+    rm -rf "$APP_DIR/raycast.new"
+    mkdir -p "$APP_DIR/raycast.new"
+    (cd "$SRC_DIR/raycast" && tar --exclude node_modules -cf - .) | (cd "$APP_DIR/raycast.new" && tar -xf -)
+    rm -rf "$APP_DIR/raycast"; mv "$APP_DIR/raycast.new" "$APP_DIR/raycast"
+  fi
+  echo "installing the Raycast extension…"
+  if (cd "$APP_DIR/raycast" && npm install --no-audit --no-fund --silent >/dev/null 2>&1); then
+    devlog=$(mktemp)
+    (cd "$APP_DIR/raycast" && exec npx ray develop -I > "$devlog" 2>&1) &
+    devpid=$!
+    for _ in $(seq 1 120); do grep -qE '^ready|error' "$devlog" && break; sleep 1; done
+    pkill -f "ray develop -I" 2>/dev/null; kill "$devpid" 2>/dev/null; wait "$devpid" 2>/dev/null
+    if grep -q '^ready' "$devlog"; then
+      echo "Raycast extension installed: search 'Lid Awake' in Raycast"
+    else
+      echo "Raycast extension not installed (see $devlog)"
+    fi
+  else
+    echo "Raycast extension skipped: npm install failed"
+  fi
+fi
 
-echo "done: run 'lid-awake on' or 'lid-awake auto', or use Raycast (add $RAYCAST_DIR as a script directory once)"
+echo "done: run 'lid-awake auto' or 'lid-awake on', or search 'Lid Awake' in Raycast"

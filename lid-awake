@@ -230,7 +230,22 @@ cmd_off() {
   echo "😴 Awake mode OFF: normal sleep restored"
 }
 
+cmd_status_json() {
+  local on=false stuck=false mode="" deadline=0 awake=0 agents="" left=0 batt
+  batt=$(battery_pct); on_battery && ac=false || ac=true
+  if watcher_running; then
+    on=true
+    mode=$(status_field mode); deadline=$(status_field deadline); agents=$(status_field agents); awake=$(status_field awake)
+    [ "${deadline:-0}" -gt 0 ] && { left=$(( deadline - $(date +%s) )); [ "$left" -lt 0 ] && left=0; }
+  elif sleep_disabled; then
+    stuck=true
+  fi
+  printf '{"on":%s,"stuck":%s,"mode":"%s","awake":%s,"agents":"%s","deadline":%s,"secondsLeft":%s,"battery":%s,"charging":%s,"floor":%s}\n' \
+    "$on" "$stuck" "${mode:-}" "$([ "${awake:-0}" = 1 ] && echo true || echo false)" "${agents:-}" "${deadline:-0}" "$left" "${batt:-100}" "$ac" "$BATTERY_FLOOR"
+}
+
 cmd_status() {
+  [ "${1:-}" = "--json" ] && { cmd_status_json; return; }
   if ! watcher_running; then
     sleep_disabled && { echo "⚠️ Sleep disabled but watcher not running: run 'lid-awake off'"; return; }
     echo "😴 Off"; return
@@ -364,7 +379,7 @@ case "${1:-status}" in
   off) cmd_off ;;
   toggle) if watcher_running; then cmd_off; else cmd_start manual "${2:-}"; fi ;;
   toggle-auto) if watcher_running && [ "$(status_field mode)" = auto ]; then cmd_off; else cmd_start auto "${2:-}"; fi ;;
-  status) cmd_status ;;
+  status) cmd_status "${2:-}" ;;
   agents) agents_scan >/dev/null; sleep "${2:-10}"; read -r w p n <<< "$(agents_scan)"
           echo "$w working of $p agent processes${n:+: $n}" ;;
   __watch) watch "${2:-manual}" "${3:-0}" ;;

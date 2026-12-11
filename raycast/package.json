@@ -1,0 +1,67 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "lid-awake",
+  "title": "Lid Awake",
+  "description": "Keep your MacBook awake with the lid closed while AI agents work, then let it sleep when they finish.",
+  "icon": "icon.png",
+  "author": "vipulgupta2048",
+  "categories": ["System", "Developer Tools"],
+  "license": "MIT",
+  "platforms": ["macOS"],
+  "commands": [
+    {
+      "name": "agents",
+      "title": "Keep Awake for Agents",
+      "subtitle": "Lid Awake",
+      "description": "Stay awake with the lid closed only while AI agents (Claude Code, Codex, Command Code…) are working.",
+      "mode": "no-view",
+      "arguments": [{ "name": "duration", "placeholder": "max e.g. 8h", "type": "text", "required": false }]
+    },
+    {
+      "name": "on",
+      "title": "Keep Awake",
+      "subtitle": "Lid Awake",
+      "description": "Keep the Mac awake with the lid closed, optionally for a while.",
+      "mode": "no-view",
+      "arguments": [{ "name": "duration", "placeholder": "for e.g. 2h", "type": "text", "required": false }]
+    },
+    {
+      "name": "off",
+      "title": "Allow Sleep",
+      "subtitle": "Lid Awake",
+      "description": "Turn Lid Awake off and restore normal sleep.",
+      "mode": "no-view"
+    },
+    {
+      "name": "menu-bar",
+      "title": "Lid Awake Menu Bar",
+      "subtitle": "Lid Awake",
+      "description": "Shows Lid Awake in the menu bar: status, working agents, time left, and quick actions.",
+      "mode": "menu-bar",
+      "interval": "1m"
+    }
+  ],
+  "preferences": [
+    {
+      "name": "cliPath",
+      "title": "lid-awake command",
+      "description": "Path to the lid-awake command installed by install.sh.",
+      "type": "textfield",
+      "required": false,
+      "default": "~/.local/bin/lid-awake"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^2.16.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.6.0"
+  },
+  "scripts": {
+    "build": "ray build",
+    "dev": "ray develop",
+    "lint": "ray lint"
+  }
+}
